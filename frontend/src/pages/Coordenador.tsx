@@ -191,12 +191,12 @@ function Pacote({a,mudou,abrirOrdem}:{a:Aprovacao;mudou:()=>void;abrirOrdem:(id:
   const {toast,go}=useApp(); const cfg=useCfg();
   const [busy,setBusy]=useState(false); const [semCapa,setSemCapa]=useState(false);
   const [alvo,setAlvo]=useState<'video'|'capa'|'legenda'>('video'); const [com,setCom]=useState(''); const [reprovar,setReprovar]=useState(false);
-  const [aceitarLeg,setAceitarLeg]=useState(false); const [mesmoAssim,setMesmoAssim]=useState(false); const [pos,setPos]=useState<'baixo'|'meio'|'topo'>('meio');
+  const [aceitarLeg,setAceitarLeg]=useState(false); const [pos,setPos]=useState<'baixo'|'meio'|'topo'>('meio');
   const rel=a.relatorio;
   const legRuim=rel.itens.find(i=>i.item==='legenda_sobreposta'&&!i.ok);
   async function fazer(f:()=>Promise<unknown>,msg:string){ setBusy(true); try{ await f(); toast(msg,'ok'); mudou(); }catch(e){ toast(erroTexto(e),'erro'); mudou(); }finally{ setBusy(false); } }
   const livres=rel.itens.filter(i=>!i.ok&&i.liberavel);
-  const pode=rel.itens.every(i=>i.ok||(i.item==='capa'&&semCapa)||(i.item==='legenda_sobreposta'&&aceitarLeg)||(i.liberavel&&mesmoAssim));
+  const pode=rel.itens.every(i=>i.ok||(i.item==='capa'&&semCapa)||(i.item==='legenda_sobreposta'&&aceitarLeg)||i.liberavel);   // restrição liberável: o botão fica ativo e pede confirmação
   return <div className="coord-pacote">
     <b>{rel.titulo}</b> <small className="muted">{a.origem==='corte'?'corte':rel.ref}{a.ordem_id?<> · <button className="link-btn" onClick={()=>abrirOrdem(a.ordem_id)}>{a.ordem_ref}</button></>:' · esteira dos 7 agentes'}{rel.projeto&&<> · <button className="link-btn" onClick={()=>go('revisar',rel.projeto)}>assistir</button></>}</small>
     <ul className="coord-conf">{rel.itens.map(i=><li key={i.item} className={i.ok?'ok':'bad'}>{i.ok?'✓':'✗'} {i.detalhe}</li>)}</ul>
@@ -208,9 +208,9 @@ function Pacote({a,mudou,abrirOrdem}:{a:Aprovacao;mudou:()=>void;abrirOrdem:(id:
       <small>Nota {v.nota}{v.estado!=='aprovada'?' (abaixo do mínimo)':''}</small></button>)}</div>}
     {a.ordem_id&&rel.capas_pedidas>0&&!a.thumbnail_sha256&&<label className="check"><input type="checkbox" checked={semCapa} onChange={e=>setSemCapa(e.target.checked)}/> Liberar sem capa</label>}
     {legRuim&&<label className="check"><input type="checkbox" checked={aceitarLeg} onChange={e=>setAceitarLeg(e.target.checked)}/> Liberar mesmo com a legenda perto do texto do vídeo</label>}
-    {!!livres.length&&<label className="check"><input type="checkbox" checked={mesmoAssim} onChange={e=>setMesmoAssim(e.target.checked)}/> Liberar mesmo assim, apesar do ✗ vermelho acima. A responsabilidade é minha e fica registrado.</label>}
+    {!!livres.length&&<p className="hint warn">Tem ✗ vermelho que você pode liberar por sua conta: toque em <b>Liberar</b> e confirme. Fica registrado como liberação manual.</p>}
     <div className="row-gap left">
-      <button className="primary sm" disabled={busy||!pode} onClick={()=>{ if(mesmoAssim&&livres.length&&!confirm('Liberar mesmo assim?\n\n'+livres.map(i=>'• '+i.detalhe).join('\n')+'\n\nA decisão e a responsabilidade são suas. Fica registrado como liberação manual.')) return; fazer(()=>decidir(cfg,a.id,{decisao:'aprovar',pacote_hash:a.pacote_hash,sem_capa:semCapa,aceitar_legenda:aceitarLeg||undefined,liberar_mesmo_assim:(mesmoAssim&&livres.length>0)||undefined}),livres.length&&mesmoAssim?'Liberado manualmente (registrado).':'Pacote liberado.'); }}><CheckCircle2 size={14}/> Liberar</button>
+      <button className="primary sm" disabled={busy||!pode} onClick={()=>{ if(livres.length&&!confirm('Liberar mesmo assim?\n\n'+livres.map(i=>'• '+i.detalhe).join('\n')+'\n\nA decisão e a responsabilidade são suas. Fica registrado como liberação manual.')) return; fazer(()=>decidir(cfg,a.id,{decisao:'aprovar',pacote_hash:a.pacote_hash,sem_capa:semCapa,aceitar_legenda:aceitarLeg||undefined,liberar_mesmo_assim:livres.length>0||undefined}),livres.length?'Liberado manualmente (registrado).':'Pacote liberado.'); }}><CheckCircle2 size={14}/> Liberar</button>
       <button className="subtle sm" disabled={busy} onClick={()=>setReprovar(!reprovar)}><Undo2 size={14}/> Pedir correção</button>
     </div>
     {reprovar&&<div className="coord-falta">
