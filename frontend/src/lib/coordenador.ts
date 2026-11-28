@@ -10,7 +10,7 @@ export type Tarefa={id:string;agente:string;agente_nome:string;acao:string;titul
   inicio:number|null;fim:number|null;erro:string|null;resultado:Record<string,unknown>;memorias:string[];correcoes:number;
   job?:{status:string;progresso:number;etapa:string;restante_s:number|null}};
 export type Evento={id:number;ordem_id:string|null;tarefa_id:string|null;fonte:string;categoria:string;evento:Record<string,unknown>;criado:number;hash:string};
-export type ItemConf={item:string;ok:boolean;detalhe:string};
+export type ItemConf={item:string;ok:boolean;detalhe:string;liberavel?:boolean};
 export type CapaOpcao={job:string;id:string;numero:number;versao:number;nota:number;estado:string;layout:string;formato:string;url:string;sha256:string};
 export type Aprovacao={id:string;ordem_id:string;ordem_ref:string;tarefa_id:string;origem:string;referencia:string;video_sha256:string;thumbnail_sha256:string|null;
   pacote_hash:string;decisao:'pendente'|'aprovado'|'reprovado';por:string|null;criado:number;decidido:number|null;revogado:number|null;motivo:string|null;
@@ -59,7 +59,7 @@ export const confirmarOrdem=(c:CfgSrv,id:string,versao_plano:number)=>api<Ordem>
 export const acaoOrdem=(c:CfgSrv,id:string,acao:'pausar'|'retomar'|'cancelar')=>api<Ordem>(c,'POST',`${B}/ordens/${id}/${acao}`,{});
 export const lerAgentes=(c:CfgSrv)=>api<{agentes:AgenteInfo[];central:string}>(c,'GET',`${B}/agentes`);
 export const lerAprovacoes=(c:CfgSrv,estado='')=>api<{aprovacoes:Aprovacao[]}>(c,'GET',`${B}/aprovacoes?estado=${estado}`);
-export const decidir=(c:CfgSrv,id:string,d:{decisao:'aprovar'|'reprovar';pacote_hash:string;alvo?:'video'|'capa'|'legenda';comentario?:string;sem_capa?:boolean;aceitar_legenda?:boolean;posicao?:'baixo'|'meio'|'topo'})=>
+export const decidir=(c:CfgSrv,id:string,d:{decisao:'aprovar'|'reprovar';pacote_hash:string;alvo?:'video'|'capa'|'legenda';comentario?:string;sem_capa?:boolean;aceitar_legenda?:boolean;liberar_mesmo_assim?:boolean;posicao?:'baixo'|'meio'|'topo'})=>
   api<{aprovacao:Aprovacao}>(c,'POST',`${B}/aprovacoes/${id}/decidir`,d);
 export const escolherCapaPacote=(c:CfgSrv,id:string,v:CapaOpcao,confirmacao=false)=>api<{aprovacao:Aprovacao}>(c,'POST',`${B}/aprovacoes/${id}/capa`,{variante_id:v.id,versao:v.versao,confirmacao});
 export const lerMemorias=(c:CfgSrv,status='')=>api<{memorias:Memoria[]}>(c,'GET',`${B}/memorias?status=${status}`);

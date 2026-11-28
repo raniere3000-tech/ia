@@ -1852,16 +1852,30 @@ def _decidir_pacote(a: dict, d: dict, quem: str) -> dict:
     dec = d.get('decisao')
     if dec == 'aprovar':
         aceita_leg = bool(d.get('aceitar_legenda'))        # você viu o vídeo e aceita a legenda perto do texto original
-        ruins = [i for i in rel.get('itens') or [] if not i['ok'] and not (aceita_leg and i.get('item') == 'legenda_sobreposta')]
+        mesmo_assim = bool(d.get('liberar_mesmo_assim'))   # você aceita as restrições de direitos/trecho repetido (técnico nunca)
+        ruins = [i for i in rel.get('itens') or [] if not i['ok'] and not (aceita_leg and i.get('item') == 'legenda_sobreposta')
+                 and not (mesmo_assim and i.get('liberavel'))]
         if ruins:
             raise ErroCoord(409, 'Ainda não dá para liberar: ' + ' '.join(i['detalhe'] for i in ruins)[:400])
+        aceitos = [i for i in rel.get('itens') or [] if not i['ok'] and mesmo_assim and i.get('liberavel')]
+        if aceitos:
+            import agente as ag
+            try:
+                ag.liberar_manual(a['referencia'], quem)
+            except ag.ErroAgente as e:
+                raise ErroCoord(409, str(e))
+            for i in aceitos:
+                i.update(ok=True, aceito_por=str(quem)[:60], manual=True, motivo_original=i['detalhe'][:300],
+                         detalhe=i['detalhe'] + ' (Você liberou mesmo assim.)')
+            db.executar('UPDATE coordenador_aprovacoes SET relatorio=? WHERE id=?', _j(rel), a['id'])
         if aceita_leg:
             for i in rel.get('itens') or []:
                 if i.get('item') == 'legenda_sobreposta' and not i['ok']:
                     i.update(ok=True, aceito_por=str(quem)[:60], detalhe=i['detalhe'] + ' (Você liberou mesmo assim.)')
             db.executar('UPDATE coordenador_aprovacoes SET relatorio=? WHERE id=?', _j(rel), a['id'])
         db.executar("UPDATE coordenador_aprovacoes SET decisao='aprovado', por=?, decidido=? WHERE id=?", str(quem)[:60], _agora(), a['id'])
-        evento(None, None, quem, 'liberacao', {'aprovacao': a['id'], 'decisao': 'aprovado', 'video': rel.get('esteira')})
+        evento(None, None, quem, 'liberacao', {'aprovacao': a['id'], 'decisao': 'aprovado', 'video': rel.get('esteira'),
+                                                **({'manual': True, 'liberado_mesmo_assim': [i['detalhe'][:200] for i in aceitos]} if aceitos else {})})
     elif dec == 'reprovar':
         alvo = d.get('alvo')
         com = str(d.get('comentario') or '').strip()[:1000]

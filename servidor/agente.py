@@ -2373,7 +2373,29 @@ def conferir(c: dict, e: dict | None = None) -> dict:
     if c.get('tipo') != 'manual' and (canal := next((x for x in e['canais'] if x['id'] == c.get('canal')), None)) and canal.get('motivo') != 'meu':
         avisos.append('Conteúdo de terceiros: a monetização depende das regras de cada rede para vídeos reaproveitados.')
     duro = [b for b in bloq if b not in livres]
+    lm = c.get('liberacao_manual')
+    if lm and livres and not duro and (lm.get('hash') or '') == (c.get('hash') or ''):
+        # você já liberou este arquivo mesmo assim (pelo pacote da esteira): as restrições viram aviso e ficam registradas
+        return {'bloqueios': [], 'avisos': ['Você liberou mesmo assim: ' + ' '.join(livres)[:300]] + avisos, 'liberaveis': livres,
+                'liberavel': False, 'liberado_manual': livres}
     return {'bloqueios': bloq, 'avisos': avisos, 'liberaveis': livres, 'liberavel': bool(bloq) and not duro}
+
+
+def liberar_manual(cid: str, quem: str = 'site') -> list:
+    """Liberação manual pelo pacote: guarda no corte (preso ao arquivo) que VOCÊ aceitou as restrições de direitos/repetição.
+    Restrição técnica nunca é liberada. Devolve as restrições aceitas."""
+    c = next((x for x in estado()['cortes'] if x['id'] == cid), None)
+    if not c:
+        raise ErroAgente('Corte não encontrado.')
+    conf = conferir(dict(c, liberacao_manual=None))
+    if conf['bloqueios'] and not conf['liberavel']:
+        raise ErroAgente('Esse corte tem problema técnico, e isso não dá para liberar: ' + ' '.join(conf['bloqueios'])[:300])
+    restr = conf['bloqueios'][:6]
+    if restr:
+        _mudar(lambda e: [x.update(liberacao_manual={'t': time.time(), 'quem': str(quem)[:60], 'hash': x.get('hash') or '', 'restricoes': restr})
+                          for x in e['cortes'] if x['id'] == cid])
+        anotar(f'Você liberou "{c["titulo"][:50]}" mesmo assim: ' + ' '.join(restr)[:200], 'info')
+    return restr
 
 
 def receber_manual(d: dict) -> dict:
@@ -2491,6 +2513,7 @@ def agendar_corte(cid: str, liberado: bool = False, quem: str = 'site', quando: 
     problemas = conf['bloqueios']
     if problemas and not (liberado and conf['liberavel']):
         raise ErroAgente('Não agendei: ' + ' '.join(problemas) + ('' if not conf['liberavel'] else ' Se quiser mesmo assim, use "Liberar e agendar".'))
+    problemas = problemas or conf.get('liberado_manual') or []      # liberado antes pelo pacote: segue e deixa registrado
     vaga = {'quando': max(pg.agora(), quando), 'faixa': 'live'} if quando is not None else escolher_vaga(po, cfg['cortes']['por_semana'])
     if not vaga:
         raise ErroAgente('Não há horário livre. Marque mais horários na parte Postagem.')
