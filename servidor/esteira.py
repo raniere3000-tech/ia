@@ -488,6 +488,10 @@ def revisar_pacote(v: dict, arq: Path, sha: str, extra: dict) -> dict:
         legenda = ag.legenda_do_corte(c)
         conf = ag.conferir(c)
         item('direitos', not conf['bloqueios'], 'Origem do vídeo registrada.' if not conf['bloqueios'] else ' '.join(conf['bloqueios'])[:300])
+        if conf['bloqueios'] and conf['liberavel']:
+            itens[-1]['liberavel'] = True        # direitos/trecho repetido: você pode liberar mesmo assim (técnico nunca)
+        elif conf.get('liberado_manual'):
+            itens[-1]['detalhe'] = 'Você liberou mesmo assim: ' + ' '.join(conf['liberado_manual'])[:300]
         link = ag.link_original(c)
         item('link_original', bool(link) and link in legenda, 'Descrição com o link do vídeo original.' if link else
              'Não sei de qual vídeo este corte saiu: a descrição iria sem o link original.')
