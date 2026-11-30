@@ -93,6 +93,8 @@ PADRAO = {
         # exigir: 'nao' (só avisa) | 'medio' | 'forte' (o diretor não aprova abaixo disso)
         'originalidade': {'ligado': True, 'comentario': True, 'rosto': True, 'exigir': 'nao', 'voz': 'Puck',
                           'posicao': 'inf_esq', 'largura': 0.3, 'volume_original': 0.22},
+        # animações ligadas ao conteúdo (animacoes.py); impacto 0 a 1 = força do soco de zoom e do tremor nos picos de som
+        'animacao': {'ligado': True, 'entrada': True, 'impacto': 0.6, 'flash': True, 'barra': True},
     },
     'postagem': {
         'ligado': False, 'redes': ['youtube', 'instagram', 'facebook', 'tiktok', 'kwai'],
@@ -192,6 +194,10 @@ def _limpar_cfg(c: dict) -> dict:
         'posicao': og.get('posicao') if og.get('posicao') in ('sup_esq', 'sup_dir', 'inf_esq', 'inf_dir') else pad['posicao'],
         'largura': max(0.2, min(0.45, _n(og.get('largura'), pad['largura']))),
         'volume_original': max(0.05, min(0.6, _n(og.get('volume_original'), pad['volume_original'])))}
+    an = co.get('animacao') if isinstance(co.get('animacao'), dict) else {}
+    co['animacao'] = {'ligado': an.get('ligado') is not False, 'entrada': an.get('entrada') is not False, 'flash': an.get('flash') is not False,
+                      'barra': an.get('barra') is not False,
+                      'impacto': max(0.0, min(1.0, _n(an.get('impacto'), PADRAO['cortes']['animacao']['impacto'])))}
     import whatsapp
     c['whatsapp']['numero'] = whatsapp.numero_limpo(c['whatsapp']['numero'])
     for k, v in c['chaves_uso'].items():
@@ -1786,7 +1792,8 @@ def _contexto_diretor(plano: dict, palavras: list, tpl: dict, co: dict, tema: st
             'dur_min': max(5, co.get('dur_min', 0) - 2) if co.get('dur_min') else None, 'dur_max': co.get('dur_max', 0) + 6 if co.get('dur_max') else None,
             'direitos_ok': direitos_ok, 'fim_de_frase': (ult[-1][1] in fins) if (fins is not None and ult) else None,
             'referencias': iv.para_diretor(tema),
-            'originalidade': ed.ctx_originalidade(plano, orig, terceiros=True, autorizado=direitos_ok) if orig is not None else None}
+            'originalidade': ed.ctx_originalidade(plano, orig, terceiros=True, autorizado=direitos_ok,
+                                                  estilo_visual=tpl.get('estilo_visual', '')) if orig is not None else None}
 
 
 def _qa_da_esteira(res: dict, run: str) -> tuple[dict, dict]:
@@ -1818,7 +1825,7 @@ def corte_pela_esteira(arq: Path, c: dict, palavras: list, tpl: dict, vid: str, 
     plano0 = ed.plano_do_corte(c, tpl, dur)
     orig = ed.preparar_originalidade(cid, ed.palavras_saida(plano0, palavras), ed.duracao_saida(plano0), c.get('titulo') or v.get('titulo', ''),
                                      tema, pasta, avisar=lambda t: anotar(t, 'aviso'))
-    plano = ed.plano_do_corte(c, tpl, dur, orig=orig)
+    plano = ed.plano_do_corte(c, tpl, dur, orig=orig, anim=ed.cfg_animacao())
     destino = pg.VIDEOS / (vid + '.mp4')
     res = ed.rodar(run['id'], cid, plano, lambda p: ed.executar_corte(p, arq, c, palavras, tpl, destino, pasta, orig),
                    lambda p: _contexto_diretor(p, palavras, tpl, co, tema, orig=orig), dur_fonte=dur)

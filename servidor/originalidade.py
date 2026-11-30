@@ -28,7 +28,8 @@ FONTES = {
 
 # o que NÃO conta (aparece no relatório para ninguém achar que resolve)
 COSMETICOS = {'zoom': 'zoom', 'reframe': 'enquadramento/desfoque de fundo', 'fade': 'transição', 'loudnorm': 'volume normalizado',
-              'caption': 'legenda', 'template': 'logo, moldura e cores do canal'}
+              'caption': 'legenda', 'template': 'logo, moldura e cores do canal', 'animacao': 'animações (zoom, tremor, clarão, barra)',
+              'estilo': 'estilo visual/filtro de cor'}
 
 # pontos de cada sinal de transformação (0 a 100 no total)
 PONTOS = {
@@ -94,7 +95,8 @@ def avaliar(plano: dict, ctx: dict | None = None) -> dict:
         contou.append('Fala traduzida para português')
     pts = min(100, pts)
     nivel = 'forte' if pts >= 50 else 'medio' if pts >= 25 else 'fraco'
-    nao_conta = [v for k, v in COSMETICOS.items() if (k == 'template' and plano.get('template_id')) or _efeito(plano, k)]
+    nao_conta = [v for k, v in COSMETICOS.items()
+                 if (k == 'template' and plano.get('template_id')) or (k == 'estilo' and ctx.get('estilo_visual')) or _efeito(plano, k)]
     dur = float(ctx.get('dur') or sum(c['out_ms'] - c['in_ms'] for c in plano.get('clips') or []) / 1000)
     terceiros = ctx.get('terceiros', True)
 

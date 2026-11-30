@@ -38,7 +38,8 @@ def _tamanho_nome(frac: float) -> str:
 
 
 # ---------------------------------------------------------------- pedido -> plano
-def plano_do_corte(c: dict, tpl: dict, dur_fonte: float | None = None, motivo: str = 'Plano inicial do corte.', orig: dict | None = None) -> dict:
+def plano_do_corte(c: dict, tpl: dict, dur_fonte: float | None = None, motivo: str = 'Plano inicial do corte.', orig: dict | None = None,
+                   anim: dict | None = None) -> dict:
     """Plano inicial a partir do corte escolhido (ini/fim em segundos) e do modelo sorteado.
     `orig` (de preparar_originalidade): liga o comentário próprio e o rosto do criador quando estão prontos."""
     efeitos = [{'tipo': 'zoom', 'nivel': max(1.0, min(1.6, float(tpl.get('zoom') or 1.0))), 'ini_ms': 0,
@@ -50,6 +51,7 @@ def plano_do_corte(c: dict, tpl: dict, dur_fonte: float | None = None, motivo: s
     if tpl.get('loudnorm'):
         efeitos.append({'tipo': 'loudnorm', 'alvo_lufs': -16.0})
     efeitos += efeitos_originalidade(orig)
+    efeitos += efeitos_animacao(anim)
     bruto = {'clips': [{'source': 'principal', 'in_ms': int(round(c['ini'] * 1000)), 'out_ms': int(round(c['fim'] * 1000))}],
              'effects': efeitos, 'template_id': str(tpl.get('modelo') or c.get('modelo') or ''), 'output_profile': 'final',
              'target_aspect_ratio': tpl.get('formato') if tpl.get('formato') in ct.ASPECTOS else '9:16', 'edit_reason': motivo}
@@ -243,19 +245,24 @@ def executar_corte(plano: dict, video: Path, c: dict, palavras: list, tpl: dict,
     corte = dict(c, ini=ini / 1000, fim=fim / 1000)
     precisa_final = len(cl) > 1 or _efeito(plano, 'fade')
     precisa_orig = bool(_efeito(plano, 'comentario') or _efeito(plano, 'facecam'))
-    if not precisa_final and not precisa_orig:
+    precisa_anim = bool(_efeito(plano, 'animacao'))
+    if not precisa_final and not precisa_orig and not precisa_anim:
         ag.editar(video, corte, palavras, t, destino, pasta)
         return destino
     base = pasta / f'{destino.stem}-base.mp4'
     meio = pasta / f'{destino.stem}-meio.mp4'
+    animado = pasta / f'{destino.stem}-anim.mp4'
     ag.editar(video, corte, palavras, t, base, pasta)
     try:
         atual = base
         if precisa_final:
             if not tem_audio(base):
                 raise RuntimeError('O corte não tem áudio; não dá para tirar pausas.')
-            _passo_final(base, plano, meio if precisa_orig else destino, ini)
+            _passo_final(base, plano, meio if (precisa_orig or precisa_anim) else destino, ini)
             atual = meio
+        if precisa_anim:
+            _passo_animacao(atual, plano, animado if precisa_orig else destino, t.get('cor_destaque'))
+            atual = animado
         if precisa_orig:
             if orig is not None and _efeito(plano, 'comentario') and not (orig.get('comentario') or {}).get('linhas') and orig.get('gerar'):
                 orig['comentario'] = orig['gerar'](palavras_saida(plano, palavras), duracao_saida(plano))   # pedido do diretor
@@ -263,6 +270,7 @@ def executar_corte(plano: dict, video: Path, c: dict, palavras: list, tpl: dict,
     finally:
         base.unlink(missing_ok=True)
         meio.unlink(missing_ok=True)
+        animado.unlink(missing_ok=True)
     return destino
 
 
@@ -497,7 +505,8 @@ def _passo_originalidade(fonte: Path, plano: dict, orig: dict, destino: Path):
     tmp.replace(destino)
 
 
-def ctx_originalidade(plano: dict, orig: dict | None, terceiros: bool = True, autorizado: bool = True, traduzido: bool = False) -> dict:
+def ctx_originalidade(plano: dict, orig: dict | None, terceiros: bool = True, autorizado: bool = True, traduzido: bool = False,
+                      estilo_visual: str = '') -> dict:
     """O que o diretor recebe para julgar a originalidade (o que de fato vai no arquivo, não só o que o plano pediu)."""
     import originalidade as og
     orig = orig or {}
@@ -505,9 +514,44 @@ def ctx_originalidade(plano: dict, orig: dict | None, terceiros: bool = True, au
     tem_com = bool(com and (orig.get('comentario') or {}).get('linhas'))
     tem_rosto = bool(_efeito(plano, 'facecam') and orig.get('rosto'))
     av = og.avaliar(plano, {'comentario': (orig['comentario']['fonte'] if tem_com else 'nenhum'), 'rosto': orig.get('rosto_tipo') if tem_rosto else 'nenhum',
-                            'terceiros': terceiros, 'autorizado': autorizado, 'traduzido': traduzido})
+                            'terceiros': terceiros, 'autorizado': autorizado, 'traduzido': traduzido, 'estilo_visual': estilo_visual})
     return dict(av, exigir=(orig.get('cfg') or {}).get('exigir', 'nao'), ligado=(orig.get('cfg') or {}).get('ligado', False),
                 pode_comentar=bool((orig.get('cfg') or {}).get('comentario')) and not com)
+
+
+# ---------------------------------------------------------------- animações ligadas ao conteúdo (animacoes.py)
+def cfg_animacao() -> dict:
+    import agente as ag
+    a = (ag.config().get('cortes') or {}).get('animacao') or {}
+    return {'ligado': a.get('ligado') is not False, 'entrada': a.get('entrada') is not False, 'flash': a.get('flash') is not False,
+            'barra': a.get('barra') is not False, 'impacto': max(0.0, min(1.0, float(a.get('impacto', 0.6) or 0)))}
+
+
+def efeitos_animacao(anim: dict | None) -> list:
+    if not anim or not anim.get('ligado'):
+        return []
+    ef = {'tipo': 'animacao', 'entrada': 1.0 if anim.get('entrada') else 0.0, 'impacto': float(anim.get('impacto') or 0),
+          'flash': 1.0 if anim.get('flash') else 0.0, 'barra': 1.0 if anim.get('barra') else 0.0}
+    return [ef] if any(ef[k] for k in ('entrada', 'impacto', 'flash', 'barra')) else []
+
+
+def _passo_animacao(fonte: Path, plano: dict, destino: Path, cor: str | None = None):
+    """Entrada, soco + tremor nos picos de som, clarão nas emendas e barra de progresso. O som passa sem mexer."""
+    import animacoes as an
+    ef = _efeito(plano, 'animacao')
+    L, A = _dims(fonte)
+    L, A = L // 2 * 2, A // 2 * 2
+    dur = duracao_saida(plano)
+    pk = an.picos(an.niveis(fonte), dur) if ef.get('impacto', 0) > 0 and tem_audio(fonte) else []
+    g = an.grafo(L, A, dur, ef, pk, an.emendas(plano), cor)
+    tmp = destino.with_name(destino.stem + '-a.mp4')
+    cmd = ['ffmpeg', '-nostdin', '-y', '-v', 'error', '-i', str(fonte), '-filter_complex', g, '-map', '[v]', '-map', '0:a?',
+           '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', '-pix_fmt', 'yuv420p', '-r', '30', '-c:a', 'copy', '-movflags', '+faststart', str(tmp)]
+    r = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    if r.returncode != 0 or not tmp.exists() or tmp.stat().st_size < 2000:
+        tmp.unlink(missing_ok=True)
+        raise RuntimeError('O editor não conseguiu animar o corte: ' + (r.stderr.strip()[-300:] or 'erro desconhecido'))
+    tmp.replace(destino)
 
 
 # ---------------------------------------------------------------- ciclo editor <-> diretor

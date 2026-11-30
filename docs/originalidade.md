@@ -49,3 +49,11 @@ Pasta `originalidade/` dentro da pasta de dados do servidor:
 - No Kwai, cortes de outros canais continuam fora do programa de originais, mesmo com voz e rosto. O caminho é o seu
   vídeo ser a parte principal e o corte entrar como apoio.
 - Continua valendo: só material próprio ou com autorização do dono, com crédito.
+
+## Animações (acabamento, não originalidade)
+
+`servidor/animacoes.py` anima o corte acompanhando o conteúdo: entrada com zoom (0,6 s), soco de zoom + tremor nos picos de
+som (até 5, um a cada 4 s), clarão quando a montagem pula para outro momento e barra de progresso na cor de destaque.
+Configuração em Agentes → 1 · Cortes → Animações. Os filtros de cor/grão/moldura continuam nos 12 estilos visuais
+(`visual_presets.py`). Animação e filtro aparecem no selo como "não conta": melhoram acabamento e retenção, mas pelas
+regras do TikTok não tornam o vídeo original.

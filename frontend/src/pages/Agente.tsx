@@ -12,7 +12,7 @@ import { useApp } from '../state';
 import { REDES } from '../lib/agenda';
 import { useServidor } from '../components/Servidor2';
 import { lerJob, lerFila, pendentes, listarProjetos, catalogo, horaTexto } from '../lib/api';
-import { verAgente, salvarAgente, salvarChaves, acaoCanal, rodarAgente, pararAgente, testarEmail, testarWhatsapp, acaoCorte, videoDoCorte, salvarPesos, aprenderAgora, DIAS, MOTIVOS, type VisaoAgente, type ConfigAgente, type Uso, type Canal, type CorteAgente, type Originalidade, type SeloOriginalidade } from '../lib/agente';
+import { verAgente, salvarAgente, salvarChaves, acaoCanal, rodarAgente, pararAgente, testarEmail, testarWhatsapp, acaoCorte, videoDoCorte, salvarPesos, aprenderAgora, DIAS, MOTIVOS, type VisaoAgente, type ConfigAgente, type Uso, type Canal, type CorteAgente, type Originalidade, type SeloOriginalidade, type Animacao } from '../lib/agente';
 
 type Parte = 'cortes'|'busca'|'postagem'|'programacao'|'agente3'|'esteira'|'desempenho'|'avisos'|'fila';
 const num=(n:number)=>n.toLocaleString('pt-BR');
@@ -457,6 +457,7 @@ function ConfiguracaoAgente(){
         <div className="ag-add mt"><input value={link} onChange={e=>setLink(e.target.value)} placeholder="Testar o template: cole o link de um vídeo do YouTube"/><button className="subtle sm" disabled={ocupado||iniciando||!link.trim()} onClick={()=>void iniciarCorte('link',link.trim())}><Link2 size={14}/> Cortar este link</button></div>
       </section>
       <ConfigOriginalidade o={co.originalidade} salvar={x=>salvar({cortes:{originalidade:x as Originalidade}})}/>
+      <ConfigAnimacao a={co.animacao} salvar={x=>salvar({cortes:{animacao:x as Animacao}})}/>
     </>}
 
     {parte==='postagem'&&<>
@@ -664,6 +665,25 @@ function ConfigOriginalidade({o,salvar}:{o?:Originalidade;salvar:(x:Partial<Orig
       <span className="field-label mt">O diretor exige originalidade?</span>
       <div className="seg">{([['nao','Só avisar'],['medio','Pelo menos média'],['forte','Só forte']] as [Originalidade['exigir'],string][]).map(([k,n])=><button key={k} className={o.exigir===k?'on':''} onClick={()=>salvar({exigir:k})}>{n}</button>)}</div>
       <small className="hint">Exigindo, o editor põe o comentário sozinho quando faltar; se ainda não bastar (por exemplo, “só forte” sem o seu rosto), o corte vai para você revisar em vez de ir para as redes.</small>
+    </>}
+  </section>;
+}
+
+const IMPACTOS:[number,string][]=[[0,'Sem'],[0.35,'Leve'],[0.6,'Médio'],[0.9,'Forte']];
+
+/** Animações que acompanham o vídeo (o estilo de cor/grão/moldura fica na escolha de estilos visuais acima). */
+function ConfigAnimacao({a,salvar}:{a?:Animacao;salvar:(x:Partial<Animacao>)=>void}){
+  if(!a) return null;
+  return <section className="panel">
+    <h3>Animações</h3>
+    <p className="hint">Movimento que acompanha o que acontece no corte. Deixa o vídeo mais vivo e ajuda quem assiste a ficar até o fim. Pelas regras do TikTok, efeito e filtro não deixam o vídeo original: o selo de originalidade não muda por causa deles.</p>
+    <label className="check"><input type="checkbox" checked={a.ligado} onChange={e=>salvar({ligado:e.target.checked})}/> Animar os cortes</label>
+    {a.ligado&&<>
+      <label className="check"><input type="checkbox" checked={a.entrada} onChange={e=>salvar({entrada:e.target.checked})}/> Entrada com impacto: o vídeo abre com um zoom que assenta em meio segundo</label>
+      <span className="field-label mt">Soco de zoom e tremor nos picos de som (explosão, batida, grito)</span>
+      <div className="seg">{IMPACTOS.map(([v,n])=><button key={v} className={Math.abs(a.impacto-v)<0.05?'on':''} onClick={()=>salvar({impacto:v})}>{n}</button>)}</div>
+      <label className="check mt"><input type="checkbox" checked={a.flash} onChange={e=>salvar({flash:e.target.checked})}/> Clarão quando a montagem pula para outro momento</label>
+      <label className="check"><input type="checkbox" checked={a.barra} onChange={e=>salvar({barra:e.target.checked})}/> Barra de progresso embaixo (na cor de destaque do template)</label>
     </>}
   </section>;
 }
