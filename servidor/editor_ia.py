@@ -38,8 +38,9 @@ def _tamanho_nome(frac: float) -> str:
 
 
 # ---------------------------------------------------------------- pedido -> plano
-def plano_do_corte(c: dict, tpl: dict, dur_fonte: float | None = None, motivo: str = 'Plano inicial do corte.') -> dict:
-    """Plano inicial a partir do corte escolhido (ini/fim em segundos) e do modelo sorteado."""
+def plano_do_corte(c: dict, tpl: dict, dur_fonte: float | None = None, motivo: str = 'Plano inicial do corte.', orig: dict | None = None) -> dict:
+    """Plano inicial a partir do corte escolhido (ini/fim em segundos) e do modelo sorteado.
+    `orig` (de preparar_originalidade): liga o comentário próprio e o rosto do criador quando estão prontos."""
     efeitos = [{'tipo': 'zoom', 'nivel': max(1.0, min(1.6, float(tpl.get('zoom') or 1.0))), 'ini_ms': 0,
                 'fim_ms': int((c['fim'] - c['ini']) * 1000)},
                {'tipo': 'reframe', 'modo': QUADRO_PARA_MODO.get(tpl.get('enquadramento'), 'manter')}]
@@ -48,6 +49,7 @@ def plano_do_corte(c: dict, tpl: dict, dur_fonte: float | None = None, motivo: s
                         'altura': ALTURA.get(tpl.get('legenda_pos'), 0.78)})
     if tpl.get('loudnorm'):
         efeitos.append({'tipo': 'loudnorm', 'alvo_lufs': -16.0})
+    efeitos += efeitos_originalidade(orig)
     bruto = {'clips': [{'source': 'principal', 'in_ms': int(round(c['ini'] * 1000)), 'out_ms': int(round(c['fim'] * 1000))}],
              'effects': efeitos, 'template_id': str(tpl.get('modelo') or c.get('modelo') or ''), 'output_profile': 'final',
              'target_aspect_ratio': tpl.get('formato') if tpl.get('formato') in ct.ASPECTOS else '9:16', 'edit_reason': motivo}
@@ -181,6 +183,10 @@ def corrigir(plano: dict, acoes: list, dur_fonte: float | None = None) -> tuple[
             if not _efeito(p, 'fade'):
                 p['effects'].append({'tipo': 'fade', 'entrada_ms': 120, 'saida_ms': 250})
                 feitas.append('Entrada e saída suavizadas, vídeo regravado com quadros regulares.')
+        elif a['acao'] == 'adicionar_comentario':
+            if not _efeito(p, 'comentario'):
+                p['effects'].append({'tipo': 'comentario', 'fonte': 'ia', 'volume_original': VOLUME_ORIGINAL})
+                feitas.append('Comentário próprio do canal adicionado (originalidade).')
         # refazer_cenas e revisao_humana não são do editor: quem chama trata
     if feitas:
         p['timeline_version'] = int(p.get('timeline_version') or 1) + 1
@@ -225,8 +231,9 @@ def tem_audio(arq: Path) -> bool:
     return bool(r.stdout.strip())
 
 
-def executar_corte(plano: dict, video: Path, c: dict, palavras: list, tpl: dict, destino: Path, pasta: Path) -> Path:
-    """Render do plano de um corte do Agente 1: o montador do modelo (agente.editar) faz a base; o passo final tira pausas e suaviza."""
+def executar_corte(plano: dict, video: Path, c: dict, palavras: list, tpl: dict, destino: Path, pasta: Path, orig: dict | None = None) -> Path:
+    """Render do plano de um corte do Agente 1: o montador do modelo (agente.editar) faz a base; o passo final tira pausas e suaviza;
+    o passo de originalidade põe o comentário do canal e o rosto do criador (quando o plano pede e `orig` traz os arquivos)."""
     import agente as ag
     if ct.efeitos_reais_ativos():
         return _executar_corte_efeitos(plano,video,c,palavras,tpl,destino,pasta)
@@ -235,17 +242,27 @@ def executar_corte(plano: dict, video: Path, c: dict, palavras: list, tpl: dict,
     t = tpl_do_plano(tpl, plano)
     corte = dict(c, ini=ini / 1000, fim=fim / 1000)
     precisa_final = len(cl) > 1 or _efeito(plano, 'fade')
-    if not precisa_final:
+    precisa_orig = bool(_efeito(plano, 'comentario') or _efeito(plano, 'facecam'))
+    if not precisa_final and not precisa_orig:
         ag.editar(video, corte, palavras, t, destino, pasta)
         return destino
     base = pasta / f'{destino.stem}-base.mp4'
+    meio = pasta / f'{destino.stem}-meio.mp4'
     ag.editar(video, corte, palavras, t, base, pasta)
     try:
-        if not tem_audio(base):
-            raise RuntimeError('O corte não tem áudio; não dá para tirar pausas.')
-        _passo_final(base, plano, destino, ini)
+        atual = base
+        if precisa_final:
+            if not tem_audio(base):
+                raise RuntimeError('O corte não tem áudio; não dá para tirar pausas.')
+            _passo_final(base, plano, meio if precisa_orig else destino, ini)
+            atual = meio
+        if precisa_orig:
+            if orig is not None and _efeito(plano, 'comentario') and not (orig.get('comentario') or {}).get('linhas') and orig.get('gerar'):
+                orig['comentario'] = orig['gerar'](palavras_saida(plano, palavras), duracao_saida(plano))   # pedido do diretor
+            _passo_originalidade(atual, plano, orig or {}, destino)
     finally:
         base.unlink(missing_ok=True)
+        meio.unlink(missing_ok=True)
     return destino
 
 
@@ -263,6 +280,234 @@ def palavras_saida(plano: dict, palavras: list) -> list:
                 out.append((p[0] - a + acc, min(p[1], b) - a + acc, p[2]))
         acc += b - a
     return out
+
+
+# ---------------------------------------------------------------- originalidade (regras do TikTok e do Kwai: ver originalidade.py)
+VOLUME_ORIGINAL = 0.22          # o áudio do vídeo de origem abaixa para isto enquanto a voz do canal fala
+POSICOES_ROSTO = {'sup_esq': ('M', 'T'), 'sup_dir': ('D', 'T'), 'inf_esq': ('M', 'B'), 'inf_dir': ('D', 'B')}
+EXT_VOZ = ('.wav', '.mp3', '.m4a', '.ogg')
+EXT_ROSTO = ('.mp4', '.mov', '.webm')
+
+
+def pasta_originalidade() -> Path:
+    """Onde você deixa a sua voz e o seu rosto: rosto.mp4 (vale para todos), rostos/<corte>.mp4 e vozes/<corte>.m4a (só daquele corte)."""
+    import postagem as pg
+    p = pg.DADOS / 'originalidade'
+    (p / 'rostos').mkdir(parents=True, exist_ok=True)
+    (p / 'vozes').mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def cfg_originalidade() -> dict:
+    import agente as ag
+    o = (ag.config().get('cortes') or {}).get('originalidade') or {}
+    return {'ligado': o.get('ligado') is not False, 'comentario': o.get('comentario') is not False, 'rosto': o.get('rosto') is not False,
+            'exigir': o.get('exigir') if o.get('exigir') in ('nao', 'medio', 'forte') else 'nao',
+            'voz': o.get('voz') or 'Puck', 'posicao': o.get('posicao') if o.get('posicao') in POSICOES_ROSTO else 'inf_esq',
+            'largura': max(0.2, min(0.45, float(o.get('largura') or 0.3))),
+            'volume_original': max(0.05, min(0.6, float(o.get('volume_original') or VOLUME_ORIGINAL)))}
+
+
+def _achar(pasta: Path, nome: str, exts: tuple) -> Path | None:
+    import re
+    nome = re.sub(r'[^\w-]', '', nome)[:60]
+    for e in exts:
+        f = pasta / (nome + e)
+        if nome and f.is_file() and f.stat().st_size > 2000:
+            return f
+    return None
+
+
+def rosto_para(cid: str) -> tuple[Path | None, str | None]:
+    """(arquivo, 'corte'|'generico'|None): a reação gravada para este corte vale mais que o rosto repetido."""
+    p = pasta_originalidade()
+    f = _achar(p / 'rostos', cid, EXT_ROSTO)
+    if f:
+        return f, 'corte'
+    f = _achar(p, 'rosto', EXT_ROSTO)
+    return (f, 'generico') if f else (None, None)
+
+
+def voz_gravada_para(cid: str) -> Path | None:
+    return _achar(pasta_originalidade() / 'vozes', cid, EXT_VOZ)
+
+
+def escrever_comentario(fala: str, titulo: str, tema: str, dur: float) -> dict:
+    """A IA escreve as duas falas do canal: abertura (contexto) e fechamento (opinião + pergunta). Só texto curto, sem link nem @."""
+    import agente as ag
+    texto = (f'Você é o narrador de um canal brasileiro de cortes de {tema or "games"}. O corte tem {dur:.0f} s, título "{titulo}".\n'
+             f'Transcrição do que acontece (pode estar em outro idioma):\n"""{fala[:2500]}"""\n\n'
+             'Escreva em português do Brasil, em primeira pessoa, jeito falado e natural, duas falas SUAS (não traduza a fala do vídeo):\n'
+             '"abertura": até 14 palavras, dá o contexto do que vai acontecer e prende a atenção;\n'
+             '"fechamento": até 16 palavras, a sua opinião sobre o que aconteceu e uma pergunta para quem assiste.\n'
+             'Só fale do que está na transcrição; não invente fatos, nomes ou números. Sem links, sem @, sem hashtags, sem emojis.\n'
+             'Responda JSON: {"abertura": "...", "fechamento": "..."}')
+    j = ag.gemini([{'text': texto}], uso='roteiro')
+    out = {}
+    for k, lim in (('abertura', 14), ('fechamento', 16)):
+        v = ag._sem_link((j or {}).get(k, '') if isinstance(j, dict) else '')
+        palavras = v.replace('#', '').split()
+        if len(palavras) >= 3:
+            out[k] = ' '.join(palavras[:lim + 2])
+    if 'abertura' not in out:
+        raise RuntimeError('A IA não escreveu o comentário.')
+    return out
+
+
+def preparar_comentario(cid: str, pal_saida: list, dur: float, titulo: str, tema: str, pasta: Path, voz: str = 'Puck') -> dict | None:
+    """Faz (ou reaproveita) a narração do canal deste corte. Voz gravada por você tem prioridade sobre a voz da IA.
+    Devolve {'fonte': 'gravado'|'ia', 'linhas': [{'arquivo', 'ini', 'dur', 'texto'}]} com os tempos no vídeo final."""
+    import json
+    import renderizador as rd
+    gravada = voz_gravada_para(cid)
+    if gravada:
+        d = rd.duracao(gravada)
+        if d <= 0.3:
+            return None
+        return {'fonte': 'gravado', 'linhas': [{'arquivo': str(gravada), 'ini': 0.3, 'dur': min(d, max(1.0, dur - 0.6)), 'texto': '(sua voz)'}]}
+    cache = pasta / f'comentario-{cid}'
+    info = cache / 'info.json'
+    if info.is_file():
+        try:
+            r = json.loads(info.read_text(encoding='utf-8'))
+            if all(Path(x['arquivo']).is_file() for x in r['linhas']):
+                return r
+        except (ValueError, KeyError, OSError):
+            pass
+    import produtor
+    falas = escrever_comentario(' '.join(p[2] for p in pal_saida), titulo, tema, dur)
+    cache.mkdir(parents=True, exist_ok=True)
+    linhas, livre = [], 0.3
+    for k in ('abertura', 'fechamento'):
+        if k not in falas:
+            continue
+        arq = cache / f'{k}.wav'
+        d = produtor.tts(falas[k], voz if voz in produtor.VOZES else 'Puck', arq, ritmo=1.08)
+        ini = 0.3 if k == 'abertura' else dur - d - 0.4
+        if d <= 0.3 or ini < livre or ini + d > dur - 0.1:
+            continue          # não cabe sem sobrepor (corte curto): fica só a fala que cabe
+        linhas.append({'arquivo': str(arq), 'ini': round(ini, 2), 'dur': round(d, 2), 'texto': falas[k]})
+        livre = ini + d + 1.5
+    if not linhas:
+        return None
+    r = {'fonte': 'ia', 'linhas': linhas}
+    info.write_text(json.dumps(r, ensure_ascii=False), encoding='utf-8')
+    return r
+
+
+def preparar_originalidade(cid: str, pal_saida: list, dur: float, titulo: str, tema: str, pasta: Path, avisar=None) -> dict:
+    """Junta o que este corte terá: comentário (pronto ou a fazer quando o diretor pedir) e rosto. Falha da IA não derruba o corte."""
+    avisar = avisar or (lambda _t: None)
+    o = cfg_originalidade()
+    out = {'cfg': o, 'comentario': None, 'rosto': None, 'rosto_tipo': None,
+           'gerar': lambda pal, d: _tentar(lambda: preparar_comentario(cid, pal, d, titulo, tema, pasta, o['voz']), avisar)}
+    if not o['ligado']:
+        return out
+    if o['comentario']:
+        out['comentario'] = out['gerar'](pal_saida, dur)
+    if o['rosto']:
+        out['rosto'], out['rosto_tipo'] = rosto_para(cid)
+    return out
+
+
+def _tentar(f, avisar):
+    try:
+        return f()
+    except Exception as e:  # noqa: BLE001 - sem chave da IA ou sem cota: o corte sai sem comentário e o diretor registra
+        avisar(f'Comentário do canal não ficou pronto: {str(e)[:160]}')
+        return None
+
+
+def efeitos_originalidade(orig: dict | None) -> list:
+    if not orig or not orig.get('cfg', {}).get('ligado'):
+        return []
+    o, ef = orig['cfg'], []
+    com = orig.get('comentario') or {}
+    if com.get('linhas'):
+        ef.append({'tipo': 'comentario', 'fonte': com['fonte'], 'volume_original': o['volume_original']})
+    if orig.get('rosto'):
+        ef.append({'tipo': 'facecam', 'posicao': o['posicao'], 'largura': o['largura']})
+    return ef
+
+
+def _dims(arq: Path) -> tuple[int, int]:
+    r = subprocess.run(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', str(arq)],
+                       capture_output=True, text=True)
+    try:
+        w, h = (int(x) for x in r.stdout.strip().split(',')[:2])
+        return w, h
+    except ValueError:
+        return 1080, 1920
+
+
+def _passo_originalidade(fonte: Path, plano: dict, orig: dict, destino: Path):
+    """Mistura a voz do canal (o original abaixa só enquanto ela fala) e põe o rosto num canto. Só números e caminhos entram no comando."""
+    com_ef, rosto_ef = _efeito(plano, 'comentario'), _efeito(plano, 'facecam')
+    linhas = ((orig.get('comentario') or {}).get('linhas') or []) if com_ef else []
+    rosto = orig.get('rosto') if rosto_ef else None
+    if not linhas and not rosto:
+        if fonte.resolve() != destino.resolve():
+            import shutil
+            shutil.copyfile(fonte, destino)
+        return
+    audio = tem_audio(fonte)
+    entradas, fc = ['-i', str(fonte)], []
+    idx = 1
+    if rosto:
+        L, A = _dims(fonte)
+        w = int(L * rosto_ef['largura']) // 2 * 2
+        mx, my = int(L * 0.04), int(A * 0.12)
+        px, py = POSICOES_ROSTO[rosto_ef['posicao']]
+        x = mx if px == 'M' else f'W-w-{mx}'
+        y = my if py == 'T' else f'H*0.66-h'
+        entradas += ['-stream_loop', '-1', '-i', str(rosto)]
+        fc.append(f'[{idx}:v]scale={w}:-2,setsar=1,format=yuv420p[rf];[0:v][rf]overlay=x={x}:y={y}:shortest=1,fps=30[v]')
+        idx += 1
+    else:
+        fc.append('[0:v]fps=30[v]')
+    mix = []
+    if linhas:
+        vol = float(com_ef['volume_original'])
+        janelas = '+'.join(f"between(t,{float(x['ini']):.2f},{float(x['ini']) + float(x['dur']) + 0.25:.2f})" for x in linhas)
+        if audio:
+            fc.append(f"[0:a]aresample=44100,aformat=channel_layouts=stereo,volume=volume={vol:.3f}:enable='{janelas}'[ab]")
+            mix.append('[ab]')
+        for x in linhas:
+            entradas += ['-i', str(x['arquivo'])]
+            ms = int(float(x['ini']) * 1000)
+            fc.append(f'[{idx}:a]aresample=44100,aformat=channel_layouts=stereo,atrim=0:{float(x["dur"]):.2f},adelay={ms}|{ms},volume=1.6[n{idx}]')
+            mix.append(f'[n{idx}]')
+            idx += 1
+        if not audio:
+            fc.append('anullsrc=r=44100:cl=stereo[sil]')
+            mix.insert(0, '[sil]')
+        fc.append(''.join(mix) + f'amix=inputs={len(mix)}:duration=first:normalize=0,alimiter=limit=0.95[a]')
+        mapa_a = ['-map', '[a]']
+    else:
+        mapa_a = ['-map', '0:a?']
+    total = duracao_saida(plano)
+    tmp = destino.with_name(destino.stem + '-orig.mp4')
+    cmd = ['ffmpeg', '-nostdin', '-y', '-v', 'error', *entradas, '-filter_complex', ';'.join(fc), '-map', '[v]', *mapa_a, '-t', f'{total:.3f}',
+           '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', '-pix_fmt', 'yuv420p', '-r', '30', '-c:a', 'aac', '-b:a', '128k', '-ar', '44100',
+           '-movflags', '+faststart', str(tmp)]
+    r = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    if r.returncode != 0 or not tmp.exists() or tmp.stat().st_size < 2000:
+        tmp.unlink(missing_ok=True)
+        raise RuntimeError('O editor não conseguiu pôr o comentário/rosto: ' + (r.stderr.strip()[-300:] or 'erro desconhecido'))
+    tmp.replace(destino)
+
+
+def ctx_originalidade(plano: dict, orig: dict | None, terceiros: bool = True, autorizado: bool = True, traduzido: bool = False) -> dict:
+    """O que o diretor recebe para julgar a originalidade (o que de fato vai no arquivo, não só o que o plano pediu)."""
+    import originalidade as og
+    orig = orig or {}
+    com = _efeito(plano, 'comentario')
+    tem_com = bool(com and (orig.get('comentario') or {}).get('linhas'))
+    tem_rosto = bool(_efeito(plano, 'facecam') and orig.get('rosto'))
+    av = og.avaliar(plano, {'comentario': (orig['comentario']['fonte'] if tem_com else 'nenhum'), 'rosto': orig.get('rosto_tipo') if tem_rosto else 'nenhum',
+                            'terceiros': terceiros, 'autorizado': autorizado, 'traduzido': traduzido})
+    return dict(av, exigir=(orig.get('cfg') or {}).get('exigir', 'nao'), ligado=(orig.get('cfg') or {}).get('ligado', False),
+                pode_comentar=bool((orig.get('cfg') or {}).get('comentario')) and not com)
 
 
 # ---------------------------------------------------------------- ciclo editor <-> diretor
