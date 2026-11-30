@@ -56,6 +56,10 @@ Configure `YOUTUBE_API_KEY` no `.env` do backend para permitir o Radar do YouTub
 - Catálogo de 10 legendas e 6 efeitos carregado do JSON original; cinco legendas clássicas e fundo desfocado têm suporte inicial de renderização em MP4.
 - Exportar cortes individuais em MP4 1080x1920. Os demais presets aparecem como *em desenvolvimento*.
 
+## Originalidade (TikTok e Kwai)
+
+O editor (Agente 5) pode pôr a voz do canal comentando e o rosto do criador; o diretor (Agente 4) mostra em cada corte como o TikTok e o Kwai devem ler a originalidade e pode exigir um nível mínimo. Regras, pontos e limites em `docs/originalidade.md`.
+
 ## Limites e pendências importantes
 
 - API sem autenticação, análise assíncrona em memória, armazenamento local, renderização síncrona. **Não publique o backend abertamente sem autenticação, rate limit e filas persistentes.**

@@ -11,7 +11,7 @@ import { useApp } from '../state';
 import { REDES } from '../lib/agenda';
 import { useServidor } from '../components/Servidor2';
 import { lerFila, pendentes, listarProjetos, catalogo, horaTexto } from '../lib/api';
-import { verAgente, salvarAgente, salvarChaves, acaoCanal, rodarAgente, pararAgente, testarEmail, testarWhatsapp, acaoCorte, videoDoCorte, salvarPesos, aprenderAgora, DIAS, MOTIVOS, type VisaoAgente, type ConfigAgente, type Uso, type Canal, type CorteAgente } from '../lib/agente';
+import { verAgente, salvarAgente, salvarChaves, acaoCanal, rodarAgente, pararAgente, testarEmail, testarWhatsapp, acaoCorte, videoDoCorte, salvarPesos, aprenderAgora, DIAS, MOTIVOS, type VisaoAgente, type ConfigAgente, type Uso, type Canal, type CorteAgente, type Originalidade, type SeloOriginalidade } from '../lib/agente';
 
 type Parte = 'cortes'|'busca'|'postagem'|'programacao'|'agente3'|'esteira'|'desempenho'|'avisos'|'fila';
 const num=(n:number)=>n.toLocaleString('pt-BR');
@@ -115,6 +115,7 @@ function CorteLinha({c,fazer}:{c:CorteAgente;fazer:(acao:'descartar'|'agendar'|'
       {c.conferencia?.avisos.map(b=><p key={b} className="hint warn"><AlertTriangle size={13}/> {b}</p>)}
       {c.metricas&&Object.entries(c.metricas).filter(([,m])=>m.views!==null||m.curtidas!==null).map(([r,m])=><small key={r} className="muted">{r}: {m.views!==null?`${num(m.views)} visualizações`:''}{m.curtidas!==null?` · ${num(m.curtidas)} curtidas · ${num(m.comentarios||0)} comentários`:''}</small>)}
       {c.qa?.diretor&&(c.qa.diretor.veredito==='aprovado'?<p className="hint ok">Diretor de qualidade aprovou{c.qa.diretor.tentativas>0?` depois de refazer ${c.qa.diretor.tentativas} vez(es)`:''}.</p>:<p className="hint bad"><AlertTriangle size={13}/> Diretor de qualidade reprovou mesmo depois de refazer {c.qa.diretor.tentativas} vez(es): {c.qa.diretor.motivos.join(' · ')}. Este corte não vai para você nem para as redes.</p>)}
+      {c.qa?.originalidade&&<SeloOrig s={c.qa.originalidade}/>}
       {c.erros&&Object.entries(c.erros).map(([r,m])=><p key={r} className="hint bad"><AlertTriangle size={13}/> {r}: {m}</p>)}
       {c.links&&Object.entries(c.links).filter(([,l])=>/^https?:/.test(l)).map(([r,l])=><a key={r} className="link-btn" href={l.split(' ')[0]} target="_blank" rel="noreferrer">{r} <ExternalLink size={12}/></a>)}
     </div>
@@ -361,6 +362,7 @@ export default function Agente(){
         <p className="hint">Além do template, o agente sorteia esses elementos em cada corte para os vídeos não saírem todos iguais.</p>
         <div className="ag-add mt"><input value={link} onChange={e=>setLink(e.target.value)} placeholder="Testar o template: cole o link de um vídeo do YouTube"/><button className="subtle sm" disabled={ocupado||!link.trim()} onClick={()=>run(async()=>{ await rodarAgente(settings,'link',link.trim()); setLink(''); setParte('fila'); },'Cortando este vídeo. O resultado aparece na fila.')}><Link2 size={14}/> Cortar este link</button></div>
       </section>
+      <ConfigOriginalidade o={co.originalidade} salvar={x=>salvar({cortes:{originalidade:x as Originalidade}})}/>
     </>}
 
     {parte==='postagem'&&<>
@@ -522,4 +524,51 @@ export default function Agente(){
       </section>
     </>}
   </div>;
+}
+
+const LEITURA:Record<string,[string,string]>={provavel:['provável','ok'],risco:['arriscado','warn'],nao:['não original','bad']};
+const NIVEL:Record<string,string>={fraco:'bad',medio:'warn',forte:'ok'};
+
+/** Selo do diretor: quanto o corte se transformou e como o TikTok e o Kwai devem ler. */
+function SeloOrig({s}:{s:SeloOriginalidade}){
+  const [abrir,setAbrir]=useState(false);
+  return <div className="ag-orig">
+    <div className="label-row"><span className={'tag '+(NIVEL[s.nivel]||'')}>Originalidade {s.nivel==='medio'?'média':s.nivel} · {s.pontos}/100</span>
+      {(['tiktok','kwai'] as const).map(r=><span key={r} className={'tag '+(LEITURA[s.redes[r].leitura]?.[1]||'')}>{r==='tiktok'?'TikTok':'Kwai'}: {LEITURA[s.redes[r].leitura]?.[0]}</span>)}
+      <button className="link-btn" onClick={()=>setAbrir(!abrir)}>{abrir?'Fechar':'Por quê?'}</button></div>
+    {abrir&&<div className="hint">
+      {s.contou.length>0&&<p><b>Contou:</b> {s.contou.join(' · ')}</p>}
+      {s.nao_conta.length>0&&<p><b>Não conta (pequenas modificações):</b> {s.nao_conta.join(' · ')}</p>}
+      {s.falta.length>0&&<p><b>Para subir:</b> {s.falta.join(' · ')}</p>}
+      <p><b>TikTok:</b> {s.redes.tiktok.texto} {s.redes.tiktok.avisos.join(' ')}</p>
+      <p><b>Kwai:</b> {s.redes.kwai.texto}</p>
+    </div>}
+  </div>;
+}
+
+const POS_ROSTO:[Originalidade['posicao'],string][]=[['inf_esq','Embaixo, à esquerda (recomendado)'],['sup_esq','Em cima, à esquerda'],['sup_dir','Em cima, à direita'],['inf_dir','Embaixo, à direita (botões do TikTok cobrem)']];
+const VOZES_ORIG=['Puck','Kore','Charon','Fenrir','Aoede','Leda','Orus','Zephyr'];
+
+function ConfigOriginalidade({o,salvar}:{o?:Originalidade;salvar:(x:Partial<Originalidade>)=>void}){
+  if(!o) return <section className="panel"><h3>Originalidade (TikTok e Kwai)</h3><p className="hint">Atualize o servidor para usar esta parte.</p></section>;
+  return <section className="panel">
+    <h3>Originalidade (TikTok e Kwai)</h3>
+    <p className="hint">Zoom, espelhar, acelerar, filtro, moldura, logo e legenda são “pequenas modificações”: as redes não contam como original. O que conta é o que só o seu canal traz: a sua voz comentando, o seu rosto reagindo e uma montagem com ideia própria. O diretor mostra em cada corte como o TikTok e o Kwai devem ler.</p>
+    <label className="check"><input type="checkbox" checked={o.ligado} onChange={e=>salvar({ligado:e.target.checked})}/> Ligar a camada de originalidade nos cortes</label>
+    {o.ligado&&<>
+      <label className="check"><input type="checkbox" checked={o.comentario} onChange={e=>salvar({comentario:e.target.checked})}/> Comentário do canal: a IA escreve uma abertura (contexto) e um fechamento (opinião + pergunta) e narra em português, com o som original baixinho por baixo</label>
+      <small className="hint">Usa a chave do Gemini de “roteiro” e de “voz”. Se você gravar a sua voz para um corte (arquivo vozes/&lt;código do corte&gt;.m4a na pasta originalidade do servidor), ela substitui a da IA e vale mais.</small>
+      <label className="check mt"><input type="checkbox" checked={o.rosto} onChange={e=>salvar({rosto:e.target.checked})}/> Seu rosto num canto do vídeo</label>
+      <small className="hint">Na pasta originalidade do servidor: rostos/&lt;código do corte&gt;.mp4 é a sua reação àquele corte (vale muito); rosto.mp4 vale para todos (conta pouco, porque não é reação ao momento). O Kwai só considera original quando você grava e aparece.</small>
+      <div className="ag-grade mt">
+        <label>Voz da IA<select value={o.voz} onChange={e=>salvar({voz:e.target.value})}>{VOZES_ORIG.map(v=><option key={v}>{v}</option>)}</select></label>
+        <label>Som original enquanto a voz fala<select value={String(o.volume_original)} onChange={e=>salvar({volume_original:+e.target.value})}>{[[0.1,'Bem baixinho'],[0.22,'Baixo'],[0.35,'Médio']].map(([v,n])=><option key={v} value={String(v)}>{n}</option>)}</select></label>
+        <label>Onde fica o rosto<select value={o.posicao} onChange={e=>salvar({posicao:e.target.value as Originalidade['posicao']})}>{POS_ROSTO.map(([v,n])=><option key={v} value={v}>{n}</option>)}</select></label>
+        <label>Tamanho do rosto<select value={String(o.largura)} onChange={e=>salvar({largura:+e.target.value})}>{[[0.25,'Pequeno'],[0.3,'Médio'],[0.4,'Grande']].map(([v,n])=><option key={v} value={String(v)}>{n}</option>)}</select></label>
+      </div>
+      <span className="field-label mt">O diretor exige originalidade?</span>
+      <div className="seg">{([['nao','Só avisar'],['medio','Pelo menos média'],['forte','Só forte']] as [Originalidade['exigir'],string][]).map(([k,n])=><button key={k} className={o.exigir===k?'on':''} onClick={()=>salvar({exigir:k})}>{n}</button>)}</div>
+      <small className="hint">Exigindo, o editor põe o comentário sozinho quando faltar; se ainda não bastar (por exemplo, “só forte” sem o seu rosto), o corte vai para você revisar em vez de ir para as redes.</small>
+    </>}
+  </section>;
 }
