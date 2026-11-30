@@ -89,6 +89,10 @@ PADRAO = {
         'exigir_aprovacao': False,     # False (escolha do Raniere em 18/11): certificado do diretor basta; True: espera o seu ok
         # busca automática de canais novos (pedido do Raniere em 21/11: dá para desligar e escolher de quanto em quanto tempo)
         'busca_auto': True, 'busca_horas': 24, 'busca_max': 25,
+        # originalidade (regras do TikTok e do Kwai em originalidade.py): comentário próprio do canal e rosto do criador
+        # exigir: 'nao' (só avisa) | 'medio' | 'forte' (o diretor não aprova abaixo disso)
+        'originalidade': {'ligado': True, 'comentario': True, 'rosto': True, 'exigir': 'nao', 'voz': 'Puck',
+                          'posicao': 'inf_esq', 'largura': 0.3, 'volume_original': 0.22},
     },
     'postagem': {
         'ligado': False, 'redes': ['youtube', 'instagram', 'facebook', 'tiktok', 'kwai'],
@@ -179,6 +183,15 @@ def _limpar_cfg(c: dict) -> dict:
     co['dur_min'] = max(10, min(175, co['dur_min']))
     co['dur_max'] = max(co['dur_min'] + 5, min(180, co['dur_max']))
     co['nota_min'] = max(0, min(99, co['nota_min']))
+    og = co.get('originalidade') if isinstance(co.get('originalidade'), dict) else {}
+    pad = PADRAO['cortes']['originalidade']
+    co['originalidade'] = {
+        'ligado': og.get('ligado') is not False, 'comentario': og.get('comentario') is not False, 'rosto': og.get('rosto') is not False,
+        'exigir': og.get('exigir') if og.get('exigir') in ('nao', 'medio', 'forte') else 'nao',
+        'voz': og.get('voz') if og.get('voz') in ('Puck', 'Kore', 'Charon', 'Fenrir', 'Aoede', 'Leda', 'Orus', 'Zephyr') else pad['voz'],
+        'posicao': og.get('posicao') if og.get('posicao') in ('sup_esq', 'sup_dir', 'inf_esq', 'inf_dir') else pad['posicao'],
+        'largura': max(0.2, min(0.45, _n(og.get('largura'), pad['largura']))),
+        'volume_original': max(0.05, min(0.6, _n(og.get('volume_original'), pad['volume_original'])))}
     import whatsapp
     c['whatsapp']['numero'] = whatsapp.numero_limpo(c['whatsapp']['numero'])
     for k, v in c['chaves_uso'].items():
@@ -1760,7 +1773,7 @@ def _previo_corte(c: dict, palavras: list, co: dict, dur: float, v: dict, cid: s
         return False
 
 
-def _contexto_diretor(plano: dict, palavras: list, tpl: dict, co: dict, tema: str, direitos_ok: bool = True) -> dict:
+def _contexto_diretor(plano: dict, palavras: list, tpl: dict, co: dict, tema: str, direitos_ok: bool = True, orig: dict | None = None) -> dict:
     import editor_ia as ed
     import inteligencia_viral as iv
     pal = ed.palavras_saida(plano, palavras)
@@ -1772,7 +1785,8 @@ def _contexto_diretor(plano: dict, palavras: list, tpl: dict, co: dict, tema: st
             'legenda_altura': cap.get('altura') if cap else None, 'template_id': plano.get('template_id'), 'template_esperado': True,
             'dur_min': max(5, co.get('dur_min', 0) - 2) if co.get('dur_min') else None, 'dur_max': co.get('dur_max', 0) + 6 if co.get('dur_max') else None,
             'direitos_ok': direitos_ok, 'fim_de_frase': (ult[-1][1] in fins) if (fins is not None and ult) else None,
-            'referencias': iv.para_diretor(tema)}
+            'referencias': iv.para_diretor(tema),
+            'originalidade': ed.ctx_originalidade(plano, orig, terceiros=True, autorizado=direitos_ok) if orig is not None else None}
 
 
 def _qa_da_esteira(res: dict, run: str) -> tuple[dict, dict]:
@@ -1783,6 +1797,7 @@ def _qa_da_esteira(res: dict, run: str) -> tuple[dict, dict]:
         motivos.insert(0, (res.get('decisao') or {}).get('motivo') or 'Precisa da sua revisão.')
     qa = {'ok': not rel.get('blocking_findings'), 'erros': [b['evidence'] for b in rel.get('blocking_findings') or []][:6], 'avisos': (rel.get('avisos') or [])[:6],
           'nota': rel.get('score'), 'relatorio': rel.get('id'),
+          'originalidade': rel.get('originalidade'),
           'diretor': {'veredito': 'aprovado' if aprovado else 'reprovado', 'motivos': motivos[:6], 'tentativas': (res.get('decisao') or {}).get('correcoes_usadas', 0),
                       'nota': rel.get('score'), 'esteira': run, 'certificado': res.get('certificado'), 't': time.time()}}
     return qa, {'aprovado': aprovado, 'motivos': motivos[:6]}
@@ -1799,10 +1814,14 @@ def corte_pela_esteira(arq: Path, c: dict, palavras: list, tpl: dict, vid: str, 
     else:
         run = pl.criar('corte', cid, (c.get('titulo') or v.get('titulo') or 'corte')[:120], chave=f'corte:{v.get("id", "")}:{c["ini"]:.2f}:{vid}',
                        estado='cuts_selected', dados={'video': vid, 'origem': v.get('id', '')})
-    plano = ed.plano_do_corte(c, tpl, dur)
+    tema = v.get('nicho') or v.get('titulo', '')
+    plano0 = ed.plano_do_corte(c, tpl, dur)
+    orig = ed.preparar_originalidade(cid, ed.palavras_saida(plano0, palavras), ed.duracao_saida(plano0), c.get('titulo') or v.get('titulo', ''),
+                                     tema, pasta, avisar=lambda t: anotar(t, 'aviso'))
+    plano = ed.plano_do_corte(c, tpl, dur, orig=orig)
     destino = pg.VIDEOS / (vid + '.mp4')
-    res = ed.rodar(run['id'], cid, plano, lambda p: ed.executar_corte(p, arq, c, palavras, tpl, destino, pasta),
-                   lambda p: _contexto_diretor(p, palavras, tpl, co, v.get('nicho') or v.get('titulo', '')), dur_fonte=dur)
+    res = ed.rodar(run['id'], cid, plano, lambda p: ed.executar_corte(p, arq, c, palavras, tpl, destino, pasta, orig),
+                   lambda p: _contexto_diretor(p, palavras, tpl, co, tema, orig=orig), dur_fonte=dur)
     final = res['plano'] or plano
     c['ini'], c['fim'] = final['clips'][0]['in_ms'] / 1000, final['clips'][-1]['out_ms'] / 1000
     c['dur'] = round(ed.duracao_saida(final), 1)

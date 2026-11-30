@@ -50,6 +50,9 @@ EFEITOS = {          # tipo: {parâmetro: (mínimo, máximo)} ou tupla de escolh
     'fade': {'entrada_ms': (0, 1000), 'saida_ms': (0, 1500)},
     'caption': {'ligado': (0, 1), 'tamanho': (0.05, 0.09), 'altura': (0.15, 0.82)},
     'loudnorm': {'alvo_lufs': (-18.0, -12.0)},
+    # originalidade: a voz do canal comentando (áudio original abaixa enquanto ela fala) e o rosto do criador num canto
+    'comentario': {'fonte': ('ia', 'gravado'), 'volume_original': (0.05, 0.6)},
+    'facecam': {'posicao': ('sup_esq', 'sup_dir', 'inf_esq', 'inf_dir'), 'largura': (0.2, 0.45)},
 }
 PERFIS_SAIDA = ('final', 'previa')
 # correções que o diretor pode pedir ao editor (cada uma vira mudança tipada no plano)
@@ -64,6 +67,7 @@ ACOES = {
     'normalizar_audio': {},
     'trocar_enquadramento': {'modo': REENQUADRAR},
     'suavizar_cortes': {},
+    'adicionar_comentario': {},                      # originalidade: pôr a narração própria do canal
     'refazer_cenas': {'cenas': 'lista'},          # vai para o Agente 3
     'revisao_humana': {},
 }

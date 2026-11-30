@@ -277,6 +277,23 @@ def avaliar_final(arq: Path, ctx: dict, medidas: dict | None = None) -> dict:
     if ctx.get('direitos_ok') is False:
         bloqueia('direitos', ctx.get('direitos_motivo') or 'Direitos do material não confirmados.', 'Registrar de quem é o vídeo ou não postar.', alvo='pessoa')
 
+    # --- originalidade (regras do TikTok e do Kwai, ver originalidade.py): não mexe na nota; vira bloqueio só se você exigir
+    og = ctx.get('originalidade')
+    if og and og.get('ligado'):
+        import originalidade as orig_mod
+        acao = {'acao': 'adicionar_comentario'} if og.get('pode_comentar') else None
+        falta = '; '.join(og.get('falta') or [])[:200]
+        evid = (f'Originalidade {og["nivel"]} ({og["pontos"]}/100). TikTok: {og["redes"]["tiktok"]["texto"]} '
+                f'Kwai: {og["redes"]["kwai"]["leitura"]}.')
+        if og.get('exigir', 'nao') != 'nao' and not orig_mod.minimo_ok(og['nivel'], og['exigir']):
+            bloqueia('originalidade', evid, 'Somar o que falta: ' + falta, alvo='agent5' if acao else 'pessoa', acao=acao, natureza='plano')
+        elif og['nivel'] != 'forte':
+            achados.append(ct.achado('originalidade', 'alta' if og['nivel'] == 'fraco' else 'media', evid, 'Somar o que falta: ' + falta,
+                                     acao=acao, natureza='plano'))
+        avisos.extend(og['redes']['tiktok'].get('avisos') or [])
+    if og:
+        og = {k: og[k] for k in ('pontos', 'nivel', 'contou', 'nao_conta', 'falta', 'redes', 'momentos') if k in og}
+
     ref = ctx.get('referencias') or {}
     if ref.get('duracao_mediana') and dur:
         med = ref['duracao_mediana']
@@ -287,7 +304,7 @@ def avaliar_final(arq: Path, ctx: dict, medidas: dict | None = None) -> dict:
             'blocking_findings': bloqueios, 'findings': achados, 'partes': {k: {'pontos': pontos[k], 'maximo': pesos[k], 'nome': ct.NOMES_PARTES[k]} for k in pesos},
             'avisos': avisos, 'medidas': {k: md[k] for k in ('duracao', 'largura', 'altura', 'fps', 'codec_v', 'codec_a', 'pretos', 'congelados', 'silencios',
                                                               'volume', 'travadas', 'n_erros_decodificacao')} | {'amostras': len(md['amostras'])},
-            'reference_set_id': ref.get('id'), 'referencias_resumo': ref or None, 'evaluator_version': VERSAO}
+            'reference_set_id': ref.get('id'), 'referencias_resumo': ref or None, 'originalidade': og or None, 'evaluator_version': VERSAO}
 
 
 # ---------------------------------------------------------------- nota criativa (creative_preedit, Agente 3)
