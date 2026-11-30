@@ -53,6 +53,8 @@ EFEITOS = {          # tipo: {parâmetro: (mínimo, máximo)} ou tupla de escolh
     # originalidade: a voz do canal comentando (áudio original abaixa enquanto ela fala) e o rosto do criador num canto
     'comentario': {'fonte': ('ia', 'gravado'), 'volume_original': (0.05, 0.6)},
     'facecam': {'posicao': ('sup_esq', 'sup_dir', 'inf_esq', 'inf_dir'), 'largura': (0.2, 0.45)},
+    # animações ligadas ao conteúdo (animacoes.py): entrada com zoom, soco + tremor nos picos de som, clarão nas emendas, barra
+    'animacao': {'entrada': (0.0, 1.0), 'impacto': (0.0, 1.0), 'flash': (0.0, 1.0), 'barra': (0.0, 1.0)},
 }
 PERFIS_SAIDA = ('final', 'previa')
 # correções que o diretor pode pedir ao editor (cada uma vira mudança tipada no plano)
